@@ -1,0 +1,17 @@
+{
+    "dev": {
+      "version": "1.0.0",
+      "release_candidate": "0"
+    },
+    "test": {
+      "version": "1.0.0",
+      "release_candidate": "1"
+    },
+    "preprod": {
+      "version": "1.0.0",
+      "release_candidate": "1"
+    },
+    "prod": {
+      "version": "1.0.0"
+    }
+}

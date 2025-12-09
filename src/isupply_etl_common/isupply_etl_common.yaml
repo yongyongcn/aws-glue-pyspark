@@ -1,0 +1,435 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: |
+    Master cloudformation template for creating the Glue services required for Parkland.
+    It deploys:
+        - Glue job
+        - Glue Role
+        - Outputs
+Parameters:
+  pEnvironment:
+    Type: String
+    Description: Required by framework - Environment (dev, test, uat, prod)
+    Default: dev
+    AllowedValues:
+      - dev
+      - test
+      - preprod
+      - prod
+  pArtifactS3Prefix:
+    Type: String
+    Description: Required by framework - Base prefix where artifacts for this project are uploaded.
+  pArtifactRelativePath:
+    Type: String
+    Description: Required by framework - Relative path of cf (after the ArtifactS3Prefix)
+  pTemplateName:
+    Type: String
+    Description: Required by framework - Template Name in the deploy_config.json file
+  pGlueJobName:
+    Type: String
+    Description: Required by framework - Glue job name, defaults to template name
+  pS3prefix:
+    Type: String
+    Description: s3 bucket prefic where the output is stored
+############################################################################################
+# Resources
+#
+#  Bucket names/ARN, Glue db name, SNS ARN >> From parameter store
+############################################################################################
+Resources:
+
+  SSMParamVpcId:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/vpc/id'
+  SSMParamVpcSgDataLakeId:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/vpc/sg/app/datalake/id'
+  SSMParamVpcSgIngestId:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/vpc/sg/app/ingest/id'
+  SSMParamVpcSubnetAppA:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/vpc/subnet/private/app/a/id'
+  SSMParamVpcSubnetAppB:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/vpc/subnet/private/app/b/id'
+  SSMParamRawKMS:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/kms/s3/raw/arn'
+  SSMParamTransformedKMS:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/kms/s3/transformed/arn'
+  SSMParamConsumptionKMS:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/kms/s3/consumption/arn'
+  SSMParamRawBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/raw/name'
+  SSMParamTransformedBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/transformed/name'
+  SSMParamConsumptionBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/consumption/name'
+  SSMParamLogBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/log/name'
+  SSMParamTempBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/temp/name'
+  SSMParamArtifactBucketName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/s3/artifacts/name'
+  SSMParamEtlJobTableName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/dynamodb/etljob/name'
+  SSMParamEtlJobRunTableName:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/dynamodb/etljobrun/name'
+  SSMParamSNSOpsArn:
+    Type: 'AWS::CloudFormation::CustomResource'
+    Properties:
+      ServiceToken: !Sub >-
+        arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:get_ssm_parameter_value_${pEnvironment}
+      ParamPath: !Sub '/${pEnvironment}/${AWS::Region}/datalake/sns/operations/arn'
+
+
+  #####################################################################################
+  # Glue job configuration
+  #      # Include the KMS Key need to write the data.
+
+  GlueSecurityConfig:
+    Type: AWS::Glue::SecurityConfiguration
+    Properties:
+      Name: !Sub ${pGlueJobName}_${pEnvironment}
+      EncryptionConfiguration:
+        S3Encryptions:
+          - KmsKeyArn: !Sub "${SSMParamConsumptionKMS.Value}"
+            S3EncryptionMode: SSE-KMS
+
+  GlueSecurityConfigParameter:
+    DependsOn: GlueSecurityConfig
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${pEnvironment}/${AWS::Region}/datalake/etl/isupply_etl/gluesecurityconfig/id"
+      Description: Glue security configuration shared by all isupply_etl glue jobs.
+      Type : String
+      Value: !Ref GlueSecurityConfig
+
+  ############################################################################################
+  # Roles
+
+  # Roles
+
+  GlueJobRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: !Sub 'pki-${pGlueJobName}-RunRole-${pEnvironment}'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole'
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - glue.amazonaws.com
+                - lambda.amazonaws.com
+                - states.amazonaws.com
+            Action:
+              - 'sts:AssumeRole'
+      Path: /
+      Policies:
+        - PolicyName: S3-KMS
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Resource:
+                  - !Sub "${SSMParamRawKMS.Value}"
+                  - !Sub "${SSMParamTransformedKMS.Value}"
+                  - !Sub "${SSMParamConsumptionKMS.Value}"
+                Action:
+                  - 'kms:DescribeKey'
+                  - 'kms:Encrypt'
+                  - 'kms:Decrypt'
+                  - 'kms:ReEncrypt*'
+                  - 'kms:GenerateDataKey*'
+        - PolicyName: S3-List
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Action:
+                  - 's3:ListBucket*'
+                  - 's3:HeadBucket'
+                  - 's3:GetBucket*'
+                  - 's3:ListBucketMultipartUploads'
+                  - 's3:ListMultipartUploadParts'
+                Resource:
+                  - !Sub 'arn:aws:s3:::${SSMParamRawBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamRawBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamTransformedBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamTransformedBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamConsumptionBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamConsumptionBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::arn:aws:s3:::${SSMParamLogBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamLogBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamArtifactBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamArtifactBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamTempBucketName.Value}'
+                  - !Sub 'arn:aws:s3:::${SSMParamTempBucketName.Value}/*'
+                  - !Sub 'arn:aws:s3:::pki-datalake-datascience-${pEnvironment}'
+                  - !Sub 'arn:aws:s3:::pki-datalake-datascience-${pEnvironment}/*'
+                Effect: Allow
+        - PolicyName: S3-Rread
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Action:
+                  - 's3:Copy*'
+                  - 's3:Select*'
+                  - 's3:List*'
+                  - 's3:Get*'
+                  - 's3:Head*'
+                Resource:
+                  - !Sub 'arn:aws:s3:::${SSMParamArtifactBucketName.Value}/${pArtifactS3Prefix}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamArtifactBucketName.Value}/artifacts_${pEnvironment}/org/postgresql/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamRawBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamConsumptionBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamTransformedBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::pki-datalake-datascience-${pEnvironment}/supply/*'
+                Effect: Allow
+        - PolicyName: S3-Write
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Action:
+                  - 's3:List*'
+                  - 's3:Get'
+                  - 's3:Put*'
+                  - 's3:Delete*'
+                  - 's3:Copy*'
+                  - 's3:Select*'
+                  - 's3:Upload*'
+                  - 's3:*MultipartUpload'
+                  - 's3:AbortMultipartUpload'
+                  - 's3:*'
+                Resource:
+                  - !Sub 'arn:aws:s3:::${SSMParamConsumptionBucketName.Value}/${pEnvironment}/${pS3prefix}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamConsumptionBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamTransformedBucketName.Value}/${pEnvironment}/${pS3prefix}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamTransformedBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamRawBucketName.Value}/${pEnvironment}/${pS3prefix}/*'
+                  - !Sub 'arn:aws:s3:::${SSMParamRawBucketName.Value}/${pEnvironment}/*'
+                  - !Sub 'arn:aws:s3:::pki-datalake-datascience-${pEnvironment}/supply/*'
+                Effect: Allow
+        - PolicyName: CloudWatchLogs
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Action:
+                  - 'logs:CreateLogGroup'
+                  - 'logs:CreateLogStream'
+                  - 'logs:PutLogEvents'
+                  - 'logs:*'
+                Resource:
+                  - '*'
+                Effect: Allow
+        - PolicyName: Glue-Catalog-Read
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Resource:
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/raw*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/stage*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/transformed*'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/raw*/*'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/stage*/*'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/transformed*/*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/raw*/*/*
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/stage*/*/*
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/transformed*/*/*
+                Action:
+                  - 'glue:GetTable*'
+                  - 'glue:GetPartition*'
+                  - 'glue:GetDatabase*'
+                  - 'glue:BatchGetPartition'
+                  - 'glue:GetUserDefinedFunctions'
+        - PolicyName: Glue-Catalog-Write
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Resource:
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/consumption*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/consumption*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/consumption*/*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/consumption*/*/*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/transformed*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/transformed*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/transformed*/*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/transformed*/*/*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/raw*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/raw*
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/raw*/*'
+                  - !Sub >-
+                    arn:aws:glue:${AWS::Region}:${AWS::AccountId}:tableVersion/raw*/*/*
+                Action:
+                  - 'glue:GetTable*'
+                  - 'glue:UpdatePartition'
+                  - 'glue:UpdateTable'
+                  - 'glue:CreateTable'
+                  - 'glue:CreatePartition'
+                  - 'glue:DeletePartition'
+                  - 'glue:GetPartition*'
+                  - 'glue:DeleteTable'
+                  - 'glue:DeleteTableVersion'
+                  - 'glue:GetDatabase*'
+                  - 'glue:BatchCreatePartition'
+                  - 'glue:BatchDeletePartition'
+                  - 'glue:BatchDeleteTable'
+                  - 'glue:BatchGetPartition'
+        - PolicyName: DynamoDB_SpecificTable
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Action:
+                  - dynamodb:DescribeTable
+                  - dynamodb:Get*
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:Update*
+                  - dynamodb:PutItem
+                Resource:
+                  - !Sub "arn:aws:dynamodb:*:*:table/${SSMParamEtlJobTableName.Value}"
+                  - !Sub "arn:aws:dynamodb:*:*:table/${SSMParamEtlJobTableName.Value}/index/*"
+                  - !Sub "arn:aws:dynamodb:*:*:table/${SSMParamEtlJobRunTableName.Value}"
+                  - !Sub "arn:aws:dynamodb:*:*:table/${SSMParamEtlJobRunTableName.Value}/index/*"
+                Effect: Allow
+        - PolicyName: Parameter_Store
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Action:
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${pEnvironment}/${AWS::Region}/datalake/*"
+                Effect: Allow
+        - PolicyName: SNS-DataLake
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Resource:
+                  - !Sub '${SSMParamSNSOpsArn.Value}'
+                Action:
+                  - 'sns:Publish'
+                  - 'sns:ListTagsForResource'
+                  - 'sns:ListSubscriptionsByTopic'
+                  - 'sns:GetTopicAttributes'
+        - PolicyName: Lakeformation
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Resource: '*'
+                Action:
+                  - 'lakeformation:UpdateResource'
+                  - 'lakeformation:DescribeResource'
+                  - 'lakeformation:ListResources'
+                  - 'lakeformation:GetEffectivePermissionsForPath'
+                  - 'lakeformation:GetDataAccess'
+                  - 'lakeformation:GetDataLakeSettings'
+                  - 'lakeformation:DeregisterResource'
+                  - 'lakeformation:RegisterResource'
+                  - 'lakeformation:ListPermissions'
+        - PolicyName: LambdaInvoke
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Resource: '*'
+                Action:
+                  - "lambda:InvokeFunction"
+        - PolicyName: SesEmailSending
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Resource: '*'
+                Action:
+                  - "ses:SendEmail"
+  GlueJobRoleParameter:
+    DependsOn: GlueJobRole
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${pEnvironment}/${AWS::Region}/datalake/etl/isupply_etl/gluerole/id"
+      Description: isupply_etl glue job role
+      Type : String
+      Value: !Ref GlueJobRole
+
+Outputs:
+  ProjectExecutionRole:
+    Description: role
+    Value: !GetAtt [GlueJobRole, Arn]
+    Export:
+      Name: !Sub 'pki-isupply-ExecutionRole-${pEnvironment}'

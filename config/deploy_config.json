@@ -1,0 +1,77 @@
+{
+  "Instructions": [
+    "Templates in the below list are deployed in order entered.",
+    "   pEnvironment parameter is automatically injected in all templates.",
+    "   TemplateType: cloudformation, sam, glue (default value is cloudformation)",
+    "   TemplateName: name of the cloudformation yaml file and name of the sam & glue folder (see example repo)"
+  ],
+  "Templates": [
+    {
+      "TemplateName": "isupply_etl_common",
+      "StackName": "isupply-etl-common",
+      "RelativePath": "src/isupply_etl_common",
+      "Capabilities": [
+        "CAPABILITY_NAMED_IAM"
+      ],
+      "TemplateType": "cloudformation",
+      "Parameters": [
+        {
+          "pGlueJobName": "isupply_etl_common"
+        },
+        {
+          "pS3prefix": "isupply_etl"
+        }
+      ]
+    },
+    {
+      "TemplateName": "isupply_ice_oxi_marex_ingestion",
+      "StackName": "isupply-ice-oxi-marex-ingestion",
+      "RelativePath": "src",
+      "Capabilities": [
+        "CAPABILITY_NAMED_IAM"
+      ],
+      "TemplateType": "glue",
+      "Parameters": [
+        {
+          "pGlueJobName": "isupply_ice_oxi_marex_ingestion"
+        },
+        {
+          "pEtlJobId": "isupply_ice_oxi_marex_ingestion"
+        },
+        {
+          "pConnection": "datalake_s3_conn_b"
+        },
+        {
+          "pS3prefix": "isupply_etl"
+        }
+      ],
+      "PreScript": "src/isupply_etl_common/pre_deploy_script"
+    },
+    {
+      "TemplateName": "SampleTemplate",
+      "RelativePath": "cloudformation/datalake",
+      "StackName": "sample-stack-name",
+      "Parameters": [
+        {
+          "Parameter_Key": "Parameter_Value"
+        }
+      ],
+      "Tags": [
+        {
+          "Tag_Key": "Tag_Value"
+        }
+      ],
+      "Capabilities": [
+        "CAPABILITY_NAMED_IAM"
+      ],
+      "UseTemplateBody": false,
+      "TemplateType": "cloudformation",
+      "Delete": false,
+      "Recreate": false,
+      "RunOnce": false,
+      "IgnoreEnvironment": false,
+      "PreScript": "src/lambda_trigger_etl_jobs/pre_deploy_script",
+      "PostScript": "src/lambda_trigger_etl_jobs/post_deploy_script"
+    }
+  ]
+}

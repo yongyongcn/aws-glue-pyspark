@@ -1,0 +1,512 @@
+# aws cloudformation create-stack --stack-name digital-datalake-isupply-test --template-body "file://cloudformation/codepipeline.yaml" --parameters '[ {"ParameterKey":"pEnvironment","ParameterValue":"test"} ]' --region us-west-2 --capabilities CAPABILITY_NAMED_IAM
+# aws cloudformation update-stack --stack-name digital-datalake-isupply-pipeline-test --template-body "file://cloudformation/codepipeline.yaml" --parameters '[ {"ParameterKey":"pEnvironment","ParameterValue":"test"} ]' --region us-west-2 --profile pki-dev --capabilities CAPABILITY_NAMED_IAM
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Anchor stack for AWS build pipelines
+
+# Pipeline Notes
+# Pipeline must be deployed in each enviornment
+############################################################################################
+# Parameters
+############################################################################################
+Parameters:
+  pAppName:
+    Description: Application Name, used for the repository and Child stack Name
+    Type: String
+    Default: "digital-datalake-isupply"
+  pEnvironment:
+    Type: String
+    Description: some
+    Default: "test"
+    AllowedValues:
+      - dev
+      - test
+      - preprod
+      - prod
+  pBuildImageName:
+    Description: AWS Account ID for Dev
+    Type: String
+    Default: "aws/codebuild/standard:4.0"
+  pBranch:
+    Description: Branch Name, used for creating the stack
+    Type: String
+    Default: "master"
+  pRepositoryName:
+    Type: String
+    Description: Repo Name, including workspace name
+    Default: "digital-parkland/digital-datalake-isupply"
+  pS3GlueTempBucketName:
+    Type: String
+    Description: Glue Temp Bucket Name
+    Default: "pki-datalake-gluetemp"
+
+############################################################################################
+# Mappings
+############################################################################################
+Mappings:
+  EnvironmentMap:
+    dev:
+      "BitbucketConntectionArn": "arn:aws:codestar-connections:us-west-2:785263532495:connection/01bd004e-2b4c-4bef-a653-e171b66ca6ef"
+    test:
+      "BitbucketConntectionArn": "arn:aws:codestar-connections:us-west-2:785263532495:connection/01bd004e-2b4c-4bef-a653-e171b66ca6ef"
+    preprod:
+      "BitbucketConntectionArn": "arn:aws:codestar-connections:us-west-2:171159820047:connection/fde25eba-4634-40e0-9db3-9336b96bd034"
+    prod:
+      "BitbucketConntectionArn": "arn:aws:codestar-connections:us-west-2:195140539944:connection/f72fcfa9-b91f-4e8c-8e3e-077806b7d24c"
+
+############################################################################################
+# Resources
+############################################################################################
+Resources:
+  ################## Log Group ##############################
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "pki-${pAppName}-LogGroup-${pEnvironment}"
+      RetentionInDays: 365
+
+  SNSTopicCodePipeline:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: !Sub "${pAppName}-notification-${pEnvironment}"
+      TopicName: !Sub "${pAppName}-notification-${pEnvironment}"
+      Subscription:
+        - Endpoint: "DigitalAWDevOps@parkland.ca"
+          Protocol: email
+
+  SNSTopicPolicyCodePipeline:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - codestar-notifications.amazonaws.com
+            Action: 'SNS:Publish'
+            Resource: !Ref SNSTopicCodePipeline
+      Topics:
+        - !Ref SNSTopicCodePipeline
+
+  CodePipelineNotificationRule:
+    DependsOn: CodePipelineDeployment
+    Type: AWS::CodeStarNotifications::NotificationRule
+    Properties:
+      DetailType: "FULL"
+      EventTypeIds:
+        - "codepipeline-pipeline-action-execution-failed"
+        - "codepipeline-pipeline-stage-execution-failed"
+        - "codepipeline-pipeline-pipeline-execution-failed"
+      Name: !Sub "${pAppName}-notification-${pEnvironment}"
+      Resource: !Sub "arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:${pAppName}-pipeline-${pEnvironment}"
+      Status: "ENABLED"
+      Targets:
+        - TargetAddress: !Ref SNSTopicCodePipeline
+          TargetType: 'SNS'
+
+  ################ BUILD PROJECT ###############################
+  PkiBuildProject1:
+    DependsOn: CodeBuildServiceRole
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "pki-${pAppName}-CodeBuildProject-${pEnvironment}"
+      Artifacts:
+        Type: CODEPIPELINE
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: buildspec.yml
+      Environment:
+        ComputeType: BUILD_GENERAL1_SMALL
+        Type: LINUX_CONTAINER
+        Image: !Ref pBuildImageName
+        EnvironmentVariables:
+          - Name: REGION_NAME
+            Type: PLAINTEXT
+            Value: !Sub ${AWS::Region}
+
+          - Name: environment
+            Type: PLAINTEXT
+            Value: !Ref pEnvironment
+
+          - Name: VPC_SECURITY_GROUP_ID
+            Type: PLAINTEXT
+            Value: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/vpc/sg/codebuild/id:1}}"
+
+          - Name: VPC_SUBNET_1_ID
+            Type: PLAINTEXT
+            Value: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/vpc/subnet/private/app/b/id:1}}"
+
+          - Name: S3_ARTIFACTS_BUCKET
+            Type: PLAINTEXT
+            Value: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/s3/artifacts/name:1}}"
+
+          - Name: S3_TARGET_BUCKET
+            Type: PLAINTEXT
+            Value: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/s3/raw/name:1}}"
+
+          - Name: S3_TARGET_BUCKET_CMK_ALIAS
+            Type: PLAINTEXT
+            Value: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/kms/s3/raw/alias:1}}"
+
+          - Name: S3_GLUE_TEMP_BUCKET
+            Type: PLAINTEXT
+            Value: !Sub "${pS3GlueTempBucketName}"
+
+      LogsConfig:
+        CloudWatchLogs:
+          GroupName: !Sub "pki-${pAppName}-LogGroup"
+          Status: ENABLED
+      ServiceRole: !GetAtt
+        - CodeBuildServiceRole
+        - Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/vpc/sg/codebuild/id:1}}"
+        Subnets:
+          - !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/vpc/subnet/private/app/b/id:1}}"
+        VpcId: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/vpc/id:1}}"
+
+  ############################# Deployment pipeline #############################
+  CodePipelineDeployment:
+    DependsOn: CodePipelineServiceRole
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: !Sub "${pAppName}-pipeline-${pEnvironment}"
+      RoleArn: !GetAtt
+        - CodePipelineServiceRole
+        - Arn
+      ArtifactStore:
+        "Type": "S3"
+        "Location": !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/s3/codepipeline/name:1}}"
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: ApplicationSource
+              ActionTypeId:
+                Version: '1'
+                Owner: AWS
+                Category: Source
+                Provider: CodeStarSourceConnection
+              OutputArtifacts:
+                - Name: Source
+              RunOrder: 1
+              Configuration:
+                ConnectionArn: !FindInMap [ EnvironmentMap, !Ref pEnvironment, BitbucketConntectionArn ]
+                FullRepositoryId: !Ref pRepositoryName
+                BranchName: !Ref pBranch
+                OutputArtifactFormat: CODEBUILD_CLONE_REF
+        - Name: Stage-Deploy-ETL-Package
+          Actions:
+            - Name: Approval
+              RunOrder: 1
+              ActionTypeId:
+                Category: Approval
+                Provider: Manual
+                Owner: AWS
+                Version: '1'
+              Configuration:
+                CustomData: Please approve this change
+            - Name: DeployEtlPackage
+              RunOrder: 2
+              InputArtifacts:
+                - Name: Source
+              ActionTypeId:
+                Category: Build
+                Provider: CodeBuild
+                Owner: AWS
+                Version: '1'
+              Configuration:
+                ProjectName: !Ref PkiBuildProject1
+
+############################################################################################
+# Service Roles
+############################################################################################
+  CodePipelineServiceRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: !Sub "${pAppName}-CodePipelineServiceRole-${pEnvironment}"
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - codepipeline.amazonaws.com
+            Action: 'sts:AssumeRole'
+      Path: /
+      Policies:
+        - PolicyName: AWS-CodePipeline-Service-3
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - 'cloudformation:CreateStack'
+                  - 'cloudformation:DeleteStack'
+                  - 'cloudformation:DescribeStacks'
+                  - 'cloudformation:UpdateStack'
+                  - 'cloudformation:CreateChangeSet'
+                  - 'cloudformation:DeleteChangeSet'
+                  - 'cloudformation:DescribeChangeSet'
+                  - 'cloudformation:ExecuteChangeSet'
+                  - 'cloudformation:SetStackPolicy'
+                  - 'cloudformation:ValidateTemplate'
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - codestar-connections:UseConnection
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - 'codebuild:BatchGetBuilds'
+                  - 'codebuild:StartBuild'
+                  - 'codebuild:BatchGetBuildBatches'
+                  - 'codebuild:StartBuildBatch'
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - "s3:Delete*"
+                  - "s3:Put*"
+                  - "s3:Get*"
+                  - "s3:List*"
+                  - "s3:Create*"
+                  - "s3:Head*"
+                Resource:
+                  - !Sub "arn:aws:s3:::pki-datalake-codepipeline-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-codepipeline-${pEnvironment}/*"
+                  - !Sub "arn:aws:s3:::pki-datalake-artifacts-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-artifacts-${pEnvironment}/*"
+              - Effect: Allow
+                Action:
+                  - 'lambda:InvokeFunction'
+                  - 'lambda:ListFunctions'
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - 'iam:PassRole'
+                Resource: '*'
+
+  CodeBuildServiceRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: !Sub "${pAppName}-CodeBuildServiceRole-${pEnvironment}"
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - codebuild.amazonaws.com
+            Action: 'sts:AssumeRole'
+      Path: /
+      ManagedPolicyArns:
+        - "arn:aws:iam::aws:policy/CloudWatchFullAccess"
+        - "arn:aws:iam::aws:policy/AmazonSNSFullAccess"
+        - "arn:aws:iam::aws:policy/AWSLambda_FullAccess"
+        - "arn:aws:iam::aws:policy/AWSStepFunctionsFullAccess"
+      Policies:
+        - PolicyName: CodeBuildBasePolicy-CodeBuildProject
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "logs:CreateLogGroup"
+                  - "logs:CreateLogStream"
+                  - "logs:PutLogEvents"
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/pki-${pAppName}-CodeBuildProject-${pEnvironment}"
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/pki-${pAppName}-CodeBuildProject-${pEnvironment}:*"
+              - Effect: Allow
+                Action:
+                  - "s3:Delete*"
+                  - "s3:Put*"
+                  - "s3:Get*"
+                  - "s3:List*"
+                  - "s3:Create*"
+                  - "s3:Head*"
+                Resource:
+                  - !Sub "arn:aws:s3:::pki-datalake-codepipeline-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-codepipeline-${pEnvironment}/*"
+                  - !Sub "arn:aws:s3:::pki-datalake-artifacts-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-artifacts-${pEnvironment}/*"
+                  - !Sub "arn:aws:s3:::pki-datalake-temp-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-temp-${pEnvironment}/*"
+                  - !Sub "arn:aws:s3:::pki-datalake-log-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-log-${pEnvironment}/*"
+                  - !Sub "arn:aws:s3:::pki-datalake-consumption-${pEnvironment}"
+                  - !Sub "arn:aws:s3:::pki-datalake-consumption-${pEnvironment}/*"
+              - Effect: Allow
+                Action:
+                  - "s3:*BucketNotification"
+                Resource:
+                  - !Sub "arn:aws:s3:::pki-datalake-raw-${pEnvironment}"
+              - Effect: Allow
+                Action:
+                  - 'kms:Encrypt'
+                  - 'kms:Decrypt'
+                  - 'kms:ReEncrypt*'
+                  - 'kms:GenerateDataKey*'
+                  - 'kms:DescribeKey'
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - "codebuild:CreateReportGroup"
+                  - "codebuild:CreateReport"
+                  - "codebuild:UpdateReport"
+                  - "codebuild:BatchPutTestCases"
+                  - "codebuild:BatchPutCodeCoverages"
+                Resource:
+                  - !Sub "arn:aws:codebuild:${AWS::Region}:${AWS::AccountId}:report-group/pki-${pAppName}-CodeBuildProject-${pEnvironment}-*"
+                  - !Sub "arn:aws:codebuild:${AWS::Region}:${AWS::AccountId}:report-group/${pAppName}-${pEnvironment}-*"
+        - PolicyName: CodeBuildBasePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - 'iam:PassRole'
+                Resource:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/service-role/${pAppName}-CodeBuildServiceRole-${pEnvironment}"
+              - Effect: Allow
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${pAppName}-${pEnvironment}"
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${pAppName}-${pEnvironment}:*"
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:pki-${pAppName}-pipeline-LogGroup"
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:pki-${pAppName}-pipeline-LogGroup/*"
+                Action:
+                  - "logs:CreateLogGroup"
+                  - "logs:CreateLogStream"
+                  - "logs:PutLogEvents"
+                  - "logs:Describe*"
+        - PolicyName: CloudFormationPermissions
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "cloudformation:DescribeStacks"
+                  - "cloudformation:DescribeStackEvents"
+                  - "cloudformation:ValidateTemplate"
+                  - "cloudformation:CreateStack"
+                  - "cloudformation:DescribeChangeSet"
+                  - "cloudformation:UpdateStack"
+                  - "cloudformation:CreateChangeSet"
+                  - "cloudformation:ExecuteChangeSet"
+                  - "cloudformation:GetTemplateSummary"
+                  - "cloudformation:DeleteStack"
+                  - "cloudformation:ListExports"
+                Resource: "*"
+        - PolicyName: CodeStarConnection
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "codestar-connections:UseConnection"
+                  - "codestar-connections:GetConnection"
+                  - "codestar-connections:ListConnections"
+                  - "codestar-connections:TagResource"
+                  - "codestar-connections:ListTagsForResource"
+                  - "codestar-connections:UntagResource"
+                Resource: "*"
+        - PolicyName: DynamoDB
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: "ListAndDescribe"
+                Effect: Allow
+                Action:
+                  - "dynamodb:List*"
+                  - "dynamodb:DescribeReservedCapacity*"
+                  - "dynamodb:DescribeLimits"
+                  - "dynamodb:DescribeTimeToLive"
+                Resource: "*"
+              - Sid: "SpecificTable"
+                Effect: Allow
+                Action:
+                  - "dynamodb:BatchGet*"
+                  - "dynamodb:DescribeStream"
+                  - "dynamodb:DescribeTable"
+                  - "dynamodb:Get*"
+                  - "dynamodb:Query"
+                  - "dynamodb:Scan"
+                  - "dynamodb:BatchWrite*"
+                  - "dynamodb:CreateTable"
+                  - "dynamodb:Delete*"
+                  - "dynamodb:Update*"
+                  - "dynamodb:PutItem"
+                Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/etl_job*"
+        - PolicyName: Glue
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "glue:Get*"
+                  - "glue:Create*"
+                  - "glue:Delete*"
+                  - "glue:StartJobRun"
+                  - "glue:UpdateJob"
+                Resource: "*"
+        - PolicyName: IamPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "iam:GetRole"
+                  - "iam:PassRole"
+                  - "iam:CreateRole"
+                  - "iam:AttachRolePolicy"
+                  - "iam:TagRole"
+                  - "iam:TagResource"
+                  - "iam:DetachRolePolicy"
+                  - "iam:DeleteRole"
+                  - "iam:PutRolePolicy"
+                  - "iam:DeleteRolePolicy"
+                  - "iam:GetRolePolicy"
+                Resource:
+                  - "*"
+        - PolicyName: SSMPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "ssm:GetParameters"
+                  - "ssm:AddTagsToResource"
+                  - "ssm:*Parameter"
+                Resource:
+                  - "*"
+        - PolicyName: EventsPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "events:PutRule"
+                  - "events:Describe*"
+                  - "events:PutTargets"
+                  - "events:RemoveTargets"
+                Resource:
+                  - "*"
+        - PolicyName: EC2Permissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "ec2:Create*"
+                  - "ec2:DeleteSecurityGroup"
+                  - "ec2:DeleteNetworkInterface"
+                  - "ec2:Describe*"
+                  - "ec2:AuthorizeSecurityGroupIngress"
+                  - "ec2:RevokeSecurityGroupIngress"
+                Resource:
+                  - "*"
+
+############################################################################################
+# Output
+############################################################################################

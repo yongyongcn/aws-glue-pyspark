@@ -1,0 +1,32 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.7
+    commands:
+      - echo "Installing awscli ..."
+      #- apt update
+      - apt-get install jq
+      - pip install --upgrade awscli
+      - pip install aws-sam-cli
+      - pip install --upgrade boto3
+
+  pre_build:
+    commands:
+  build:
+    commands:
+      - pip install -r requirements.txt
+      - |
+        if [ "$environment" = "preprod" ] || [ "$environment" = "preprod" ] ; then
+          echo "The environment is $environment and release candidate tagging is required."
+          VERSION="$(jq -r .$environment.version _version.json)"
+          CANDIDATE="$(jq -r .$environment.release_candidate _version.json)"
+          echo "Checking out release candidate $VERSION-rc$CANDIDATE..."
+          git checkout tags/v$VERSION-rc$CANDIDATE
+        elif [ "$environment" = "prod" ]; then
+          echo "The environment is $environment and release tagging is required."
+          VERSION="$(jq -r .$environment.version _version.json)"
+          echo "Checking out release $VERSION..."
+          git checkout tags/v$VERSION
+        fi
+      - PYTHONPATH=${PWD}/utilities python3 ./deploy.py --environment $environment

@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AWS
+  Leveraging SAM to build dependencies for the utilities package.
+
+########################################################################################
+## Parameters
+########################################################################################
+Parameters:
+
+# More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
+Globals:
+  Function:
+    Timeout: 180  # 3 Mins
+
+
+########################################################################################
+## Resources
+########################################################################################
+Resources:
+  utilities:
+    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+    Properties:
+      FunctionName: build_utilities
+      CodeUri: ./
+      Handler: app.lambda_handler
+      Runtime: python3.7
+#      Role: !GetAtt LambdaRole.Arn
+
+#
+#
+#  ScheduledRule:
+#    Type: AWS::Events::Rule
+#    Properties:
+#      Description: "ScheduledRule"
+#      ScheduleExpression: "rate(5 minutes)"
+#      State: "ENABLED"
+#      Targets:
+#        -
+#          Arn:
+#            Fn::GetAtt:
+#              - "LambdaTriggerGlueJob"
+#              - "Arn"
+#          Id: "TargetFunctionV1"
+#  PermissionForEventsToInvokeLambda:
+#    Type: AWS::Lambda::Permission
+#    Properties:
+#      FunctionName:
+#        Ref: "LambdaTriggerGlueJob"
+#      Action: "lambda:InvokeFunction"
+#      Principal: "events.amazonaws.com"
+#      SourceArn:
+#        Fn::GetAtt:
+#          - "ScheduledRule"
+#          - "Arn"
+#
+#  ##############################################
+#  # Roles
+#  LambdaRole:
+#    Type: AWS::IAM::Role
+#    Properties:
+#      RoleName: !Sub pki-${pLambdaName}LambdaRole-${pEnvironment}
+#      ManagedPolicyArns:
+#        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+#      AssumeRolePolicyDocument:
+#        Version: '2012-10-17'
+#        Statement:
+#        - Effect: Allow
+#          Principal:
+#            Service:
+#            - lambda.amazonaws.com
+#          Action:
+#          - sts:AssumeRole
+#      Path: /
+#      Policies:
+#        - PolicyName: !Sub CloudWatchLogs-${pEnvironment}
+#          PolicyDocument:
+#            Version: '2012-10-17'
+#            Statement:
+#              - Action:
+#                  - logs:CreateLogGroup
+#                  - logs:CreateLogStream
+#                  - logs:PutLogEvents
+#                  - logs:AssociateKmsKey
+#                Resource:
+#                  - "arn:aws:logs:*:*:/aws/lambda/*"
+#                Effect: Allow
+#        - PolicyName: !Sub Glue-${pEnvironment}
+#          PolicyDocument:
+#            Version: '2012-10-17'
+#            Statement:
+#            - Action:
+#                - glue:Get*
+#                - glue:StartJobRun
+#              Resource: "*"
+#              Effect: Allow
+#        - PolicyName: DynamoDB_SpecificTable
+#          PolicyDocument:
+#            Version: '2012-10-17'
+#            Statement:
+#              - Action:
+#                  - dynamodb:DescribeTable
+#                  - dynamodb:Get*
+#                  - dynamodb:Query
+#                  - dynamodb:Scan
+#                  - dynamodb:Update*
+#                  - dynamodb:PutItem
+#                Resource:
+#                  - "arn:aws:dynamodb:*:*:table/etl_job"
+#                  - "arn:aws:dynamodb:*:*:table/etl_jobrun"
+#                  - "arn:aws:dynamodb:*:*:table/etl_job/*"
+#                  - "arn:aws:dynamodb:*:*:table/etl_jobrun/*"
+#                Effect: Allow
+#
+#Outputs:
+#  oTriggerGlueJob:
+#    Description: Lambda to trigger the glue job
+#    Value: "LambdaTriggerGlueJob"

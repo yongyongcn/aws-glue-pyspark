@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: |
+    Master cloudformation template for creating the Glue services required for Parkland.
+    It deploys:
+        - Glue job
+        - Glue Role
+        - Outputs
+Parameters:
+  pEnvironment:
+    Type: String
+    Description: Required by framework - Environment (dev, test, uat, prod)
+    Default: dev
+    AllowedValues:
+      - dev
+      - test
+      - preprod
+      - prod
+  pArtifactS3Prefix:
+    Type: String
+    Description: Required by framework - Base prefix where artifacts for this project are uploaded.
+  pArtifactRelativePath:
+    Type: String
+    Description: Required by framework - Relative path of cf (after the ArtifactS3Prefix)
+  pTemplateName:
+    Type: String
+    Description: Required by framework - Template Name in the deploy_config.json file
+  pGlueJobName:
+    Type: String
+    Description: Required by framework - Glue job name, defaults to template name
+  pArtifactJobCodePath:
+    Type: String
+    Description: Required by framework - Location of the job.py file in the artifact bucket
+  pExtraPyFiles:
+    Type: String
+    Description: Required by framework - Additional py files to upload
+  pExtraJars:
+    Type: String
+    Description: Required by framework - The Amazon S3 paths to additional Java .jar files that AWS Glue adds to the Java classpath before executing your script. Multiple values must be complete paths separated by a comma (,).
+
+  pConnection:
+    Type: String
+    Description: Required by framework - Needed to run the job in VPC
+  pMaxConcurrentRuns:
+    Type: String
+    Description: Max number cocurrent runs
+    Default: 1
+  pMaxCapacity:
+    Type: String
+    Description: MaxCapacity
+    Default: 5
+  pEtlJobId:
+    Type: String
+    Description: Job ID (primary key) in the ETL_Job dynamodb table
+  pS3prefix:
+    Type: String
+    Description: s3 bucket prefic where the output is stored
+############################################################################################
+# Resources
+#
+#  Bucket names/ARN, Glue db name, SNS ARN >> From parameter store
+############################################################################################
+Resources:
+
+
+  #####################################################################################
+  # Glue ETL Job
+
+  GlueJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub ${pGlueJobName}_${pEnvironment}
+      Role: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/etl/isupply_etl/gluerole/id:1}}"
+#      SecurityConfiguration: !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/etl/isupply_etl/gluesecurityconfig/id:1}}"
+      GlueVersion: 2.0
+      MaxCapacity: !Ref pMaxCapacity
+      ExecutionProperty:
+        MaxConcurrentRuns: !Ref pMaxConcurrentRuns
+      Command:
+        Name: glueetl
+        PythonVersion: 3
+        ScriptLocation: !Join [ "/", [ "s3:/", !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/s3/artifacts/name:1}}", !Ref pArtifactJobCodePath ] ]
+      Connections:
+        Connections:
+          - !Sub ${pConnection}-${pEnvironment}
+      DefaultArguments:
+        "--etl_job_id": !Ref pEtlJobId
+        "--environment": !Ref pEnvironment
+        "--region": !Ref AWS::Region
+        "--TempDir": !Join [ "/", [ "s3:/", !Sub "{{resolve:ssm:/${pEnvironment}/${AWS::Region}/datalake/s3/temp/name:1}}" , "glue_temp", !Ref pGlueJobName] ]
+        "--extra-py-files": !Ref pExtraPyFiles
+        "--enable-continuous-cloudwatch-log": "true"
+        "--enable-continuous-log-filter": "false"
+        "--enable-metrics": "true"
+        "--enable-glue-datacatalog": "true"
+        "--enable-s3-parquet-optimized-committer": "true"
+        "--encryption-type": "sse-s3"
+
+
+
+
+############################################################################################
+# OUTPUTS
+############################################################################################
+Outputs:
+  oGlueJob:
+    Description: GlueJob
+    Value: !Ref GlueJob
+    Export:
+      Name: !Sub '${AWS::StackName}-GlueJob'
